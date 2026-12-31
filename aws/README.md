@@ -99,6 +99,7 @@ Con una imagen en `/eras/prod/game/image`, `eras-up` deja `drive-manager` como *
 - Desplegar: `scripts/deploy-backend.sh prod game <uri de drive-manager:tag>`. No espera a las partidas: el juego avisa a las salas que se cierran por mantenimiento, da 3 s y se detiene; esas partidas no cuentan. La plataforma se despliega como siempre, sin cortar partidas.
 - Volver a un solo servidor: `scripts/deploy-backend.sh prod game none`.
 - Prueba de cuándo enciende y apaga: `bash aws/test/eras-game.test.sh`.
+- **Ensayo corto antes de subir** (3 min): `bash aws/test/ensayo/ensayo.sh`. Usa los scripts de `instance/` en una máquina simulada de 2 GB y 2 CPU, con partidas de un par de turnos, primero con un servidor y luego con dos copias. Necesita el entorno local encendido, el jar del servidor compilado (`mvn verify`) en el carril del mismo nombre y las dependencias de la web. Trabaja sobre una copia de la base local, que borra al terminar.
 - Logs: stream `game` en `/eras/prod`. Memoria medida en local: juego 300–370 MB, plataforma 220–265 MB.
 
 ## Backups de MongoDB

@@ -1,0 +1,8 @@
+#!/bin/bash
+echo "$(date +%T) systemctl $*" >> /var/log/systemctl.log
+stop() { [ -f /run/eras-game.pid ] && kill "$(cat /run/eras-game.pid)" 2>/dev/null; rm -f /run/eras-game.pid; }
+case "$*" in
+ *restart*eras-game*) stop; GAME_IDLE_LIMIT=$(cat /etc/game-idle 2>/dev/null || echo 900) setsid /opt/eras/current/bin/eras-game >> /var/log/eras-game.log 2>&1 9>&- < /dev/null & echo $! > /run/eras-game.pid ;;
+ *disable*eras-game*) stop ;;
+esac
+exit 0
