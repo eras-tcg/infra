@@ -158,6 +158,8 @@ reutilizables con `secrets: inherit`:
   despliega (sin repetir pruebas); `main` exige ramas al día. De ~1 hora por despliegue a ~10 minutos.
 - Front (`eras-web`): `ng build --configuration aws` → artifact → [`deploy-site-aws.yml`](../.github/workflows/deploy-site-aws.yml)
   (`scripts/deploy-site.sh`). Rollback: re-ejecutar el job de deploy de un run anterior.
+- Cartas programadas (`DriveManager`, `publish-cards.yml`): van al bucket del sitio, en `card-data/`; `deploy-site.sh` no las
+  toca. El servidor las lee al arrancar por la dirección pública. Usa los permisos que `eras-ci` ya tiene.
 - App Android (`eras-web`, job `android`): viaja con el sitio en `app/` (`ERAS.apk` con
   `application/vnd.android.package-archive`, `web-<versión>.zip` y `app-update.json`, todos `no-cache`; se invalida
   `/app/*`). Un build sin el APK (sin firmar) deja publicada la app anterior. No hace falta `cdk deploy`: las
