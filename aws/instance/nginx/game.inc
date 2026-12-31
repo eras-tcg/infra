@@ -1,5 +1,5 @@
 # The game apart (the rooms and what goes on inside them): included in the server block of env.conf only while
-# /eras/<env>/game/image holds an image. The paths are ServerRole's in DriveManager; the rest of /api/simulator only
+# /eras/<env>/game/image holds an image. The paths are ServerRole's in eras-server; the rest of /api/simulator only
 # reads the database and stays with the platform.
 # The game's container is stopped while nobody plays: with no answer (502: stopped or no such name; 504: only the
 # connection can time out here), the platform says that the game is off and notes that a player wants it (eras-game).
