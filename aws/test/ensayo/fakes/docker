@@ -1,0 +1,6 @@
+#!/bin/bash
+# the real docker, without what only exists in AWS (awslogs, the registry)
+f=/opt/eras/runtime/compose.yml
+[ -f $f ] && grep -q awslogs $f && sed -i '/driver: awslogs/d' $f
+case " $* " in *" login "*) cat >/dev/null; exit 0;; *" pull "*) echo "pull skipped"; exit 0;; esac
+exec /usr/local/bin/docker "$@"

@@ -1,0 +1,11 @@
+#!/bin/bash
+# fake: SSM parameters are files under /ssm; the ECR login is a dummy
+a="$*"; name=$(sed -nE 's/.*--name ([^ ]+).*/\1/p' <<<"$a")
+case "$a" in
+ "ssm get-parameter "*) [ -f "/ssm$name" ] && cat "/ssm$name" || exit 254 ;;
+ "ssm get-parameters-by-path"*) p=$(sed -nE 's/.*--path ([^ ]+).*/\1/p' <<<"$a"); [ -d "/ssm$p" ] || { echo '[]'; exit; }
+   for f in /ssm$p*; do jq -n --arg n "$p$(basename $f)" --rawfile v $f '[$n,$v]'; done | jq -s . ;;
+ "ssm put-parameter"*) v=$(sed -nE 's/.*--value ([^ ]+).*/\1/p' <<<"$a"); mkdir -p "$(dirname /ssm$name)"; printf %s "$v" > "/ssm$name" ;;
+ "ecr get-login-password"*) echo x ;;
+ *) echo "fake aws: $a" >&2; exit 1 ;;
+esac
