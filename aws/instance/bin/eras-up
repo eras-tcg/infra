@@ -2,6 +2,9 @@
 # Writes every environment's env files, nginx config and compose file from SSM and starts the containers.
 # A service starts only when /eras/<env>/<service>/image holds an image (pushed by CI); its settings come
 # from the parameters under /eras/<env>/<service>/env/ (one per variable, SecureString).
+# The game apart: with an image in /eras/<env>/game/image, drive-manager runs as the platform and the game is another
+# container of the same program and settings, which eras-game starts when someone is on the site. Without it (or "none"),
+# drive-manager is the whole server, as always.
 set -euo pipefail
 source /opt/eras/current/bin/eras-common
 
@@ -9,6 +12,7 @@ mkdir -p "$RUN/env" "$RUN/nginx"
 chmod 700 "$RUN/env"
 secret=$(origin_secret)
 [ -n "$secret" ] || { echo "missing /eras/infra/origin-secret" >&2; exit 1; }
+(umask 077; printf %s "$secret" > "$RUN/origin-secret")
 
 compose="$RUN/compose.yml.new"
 cat > "$compose" <<YAML
@@ -26,6 +30,7 @@ services:
 YAML
 
 for env in prod; do
+  game=$(param "/eras/$env/game/image")
   for svc in drive-manager users-service; do
     image=$(param "/eras/$env/$svc/image")
     if [ -z "$image" ] || [ "$image" = none ]; then
@@ -35,19 +40,51 @@ for env in prod; do
     aws ssm get-parameters-by-path --region "$REGION" --path "/eras/$env/$svc/env/" --with-decryption --output json \
       --query 'Parameters[].[Name,Value]' | jq -r '.[] | "\(.[0] | split("/") | last)=\(.[1])"' > "$RUN/env/$env-$svc.env"
     chmod 600 "$RUN/env/$env-$svc.env"
+    role= memory=${WHOLE_MEMORY[$svc]} heap=$WHOLE_HEAP
+    if is_image "$game"; then
+      memory=${SPLIT_MEMORY[$svc]} heap=$SPLIT_HEAP
+      if [ "$svc" = drive-manager ]; then role='ERAS_ROLE: "plataforma"'; fi
+    fi
     cat >> "$compose" <<YAML
   $env-$svc:
     image: $image
     restart: unless-stopped
+    stop_grace_period: ${STOP_GRACE}s
     networks: [eras]
     env_file: [env/$env-$svc.env]
     environment:
       SERVER_PORT: "${SERVICE_PORT[$svc]}"
-      JAVA_TOOL_OPTIONS: "-XX:MaxRAMPercentage=75 -XX:+UseSerialGC"
-    mem_limit: ${SERVICE_MEMORY[$env]}
+      JAVA_TOOL_OPTIONS: "-XX:MaxRAMPercentage=$heap -XX:+UseSerialGC"
+      $role
+    mem_limit: $memory
     logging: { driver: awslogs, options: { awslogs-region: $REGION, awslogs-group: /eras/$env, awslogs-stream: $svc } }
 YAML
   done
+  rm -f "$RUN/nginx/$env-game.inc" "$RUN/game-mode"
+  if is_image "$game"; then
+    # Only with its profile: "up" never starts it nor stops it. No restart: its rooms are gone anyway, and
+    # eras-game starts it again while someone is on the site
+    cat >> "$compose" <<YAML
+  $env-game:
+    image: $game
+    profiles: [game]
+    restart: "no"
+    stop_grace_period: ${STOP_GRACE}s
+    networks: [eras]
+    ports: ["127.0.0.1:$GAME_PORT:8081"]
+    env_file: [env/$env-drive-manager.env]
+    environment:
+      SERVER_PORT: "8081"
+      ERAS_ROLE: "juego"
+      JAVA_TOOL_OPTIONS: "-XX:MaxRAMPercentage=$SPLIT_HEAP -XX:+UseSerialGC"
+    mem_limit: ${SPLIT_MEMORY[game]}
+    logging: { driver: awslogs, options: { awslogs-region: $REGION, awslogs-group: /eras/$env, awslogs-stream: game } }
+YAML
+    sed -e "s/__ENV__/$env/g" "$HERE/nginx/game.inc" > "$RUN/nginx/$env-game.inc"
+    # on-demand (the default) or always (started with the server, never stopped)
+    mode=$(param "/eras/$env/game/mode")
+    echo "${mode:-on-demand}" > "$RUN/game-mode"
+  fi
   sed -e "s/__PORT__/${PROXY_PORT[$env]}/" -e "s/__ENV__/$env/g" -e "s/__SECRET__/$secret/" \
     "$HERE/nginx/env.conf" > "$RUN/nginx/$env.conf"
 done
@@ -55,6 +92,20 @@ mv "$compose" "$RUN/compose.yml"
 
 aws ecr get-login-password --region "$REGION" | docker login --username AWS --password-stdin "$REGISTRY" >/dev/null
 cd "$RUN"
+if [ -f game-mode ]; then
+  compose_game pull -q prod-game   # ready to start at once
+else
+  # Stopped first: its rooms close with their notice
+  docker stop -t "$STOP_GRACE" eras-prod-game-1 >/dev/null 2>&1 || true
+  docker rm -f eras-prod-game-1 >/dev/null 2>&1 || true
+fi
 docker compose up -d --remove-orphans
 # nginx resolves the service names per request; a reload picks up a changed config.
 docker compose exec -T proxy nginx -s reload >/dev/null 2>&1 || true
+# Here and not in the instance's first boot, which already happened; --no-block: eras.service may be waiting for this
+if [ -f game-mode ]; then
+  systemctl enable --quiet eras-game.service
+  systemctl restart --no-block eras-game.service
+else
+  systemctl disable --quiet --now eras-game.service 2>/dev/null || true
+fi

@@ -1,0 +1,10 @@
+[Unit]
+Description=ERAS: start the game when someone is on the site and stop it when nobody is
+
+[Service]
+ExecStart=/opt/eras/current/bin/eras-game
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

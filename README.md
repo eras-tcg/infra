@@ -4,7 +4,7 @@ Infraestructura y despliegue de ERAS (erastcg.com) en AWS. Todo está documentad
 
 - [`aws/`](aws/): app CDK (TypeScript) con los stacks, los scripts y unidades systemd del servidor y los scripts de operación.
 - [`.github/workflows/deploy-aws.yml`](.github/workflows/deploy-aws.yml): deploy reutilizable de los backends
-  (DriveManager, ErasUsersService). Copia la imagen de GHCR a ECR y ejecuta `eras-deploy` en el servidor por SSM,
+  (eras-server, eras-users). Copia la imagen de GHCR a ECR y ejecuta `eras-deploy` en el servidor por SSM,
   con healthcheck y rollback.
 - [`.github/workflows/deploy-site-aws.yml`](.github/workflows/deploy-site-aws.yml): deploy reutilizable del front
   (eras-web) a S3 + CloudFront.

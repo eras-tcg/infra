@@ -65,6 +65,7 @@ npx cdk deploy <Stack> --profile eras   # certificateArn está en cdk.json
 | `/eras/infra/origin-secret` | String | `bootstrap-params.sh` |
 | `/eras/infra/bundle` | String | CDK (`ErasBackend`): zip de `instance/` |
 | `/eras/<env>/<servicio>/image` | String | `eras-deploy` en el servidor |
+| `/eras/<env>/game/image`, `/eras/<env>/game/mode` | String | `eras-deploy`; el modo, a mano (ver «El juego aparte») |
 | `/eras/<env>/<servicio>/env/<VARIABLE>` | SecureString | `env-to-ssm.sh` |
 
 `eras-up` arma el `.env` de cada contenedor con esos parámetros. Cambiar una variable: `env-to-ssm.sh` (o
@@ -74,7 +75,7 @@ en el servidor.
 Variables que cambian respecto del VPS:
 - `SERVER_PORT` la fija compose (8081 / 8082): no hace falta en SSM.
 - `CORS_ALLOWED_ORIGINS`: el dominio público (y la URL `*.cloudfront.net` mientras se prueba).
-- Google Drive ya no se usa (2026-11-19): las cartas e imágenes se cargan desde la web (editor de cartas, R2). DriveManager
+- Google Drive ya no se usa (2026-11-19): las cartas e imágenes se cargan desde la web (editor de cartas, R2). eras-server
   no lee ninguna variable `DRIVE_*` ni `NGROK_*`.
 - `VERIFICATION_BASE_URL`: el dominio público.
 
@@ -87,6 +88,18 @@ Variables que cambian respecto del VPS:
   (si ningún entorno responde ese endpoint, **no apaga**: las imágenes sin él quedan siempre encendidas). No apaga durante un `eras-deploy`.
 - Logs: CloudWatch `/eras/prod`, un stream por servicio (`proxy` en `/eras/prod`).
 - Memoria (t3a.small, 2 GB de RAM): tope por servicio 1000 MB, más 2 GB de swap; en reposo se usan ~1,1 GB.
+
+### El juego aparte
+
+Con una imagen en `/eras/prod/game/image`, `eras-up` deja `drive-manager` como **plataforma** (`ERAS_ROLE=plataforma`) y agrega el contenedor `prod-game` (`ERAS_ROLE=juego`, la misma imagen y variables de drive-manager), apagado. Sin ese parámetro, o con `none`, hay un solo servidor.
+
+- `nginx/game.inc`: las rutas del juego. Si no responde, la petición va a la plataforma, que contesta 409 `GAME_OFF` y anota que un jugador lo necesita (`gameWantedSeconds` en su `/api/system/activity`).
+- `eras-game` (servicio de systemd, lo activa `eras-up`): lo enciende apenas alguien usa la web (`siteUsedSeconds`; los sondeos no cuentan) o pide una sala, y lo detiene tras 15 min sin salas ni nadie en la web. Al despertar la máquina espera a que la plataforma responda. `/eras/prod/game/mode` = `always` lo deja encendido mientras la máquina lo esté (por defecto, `on-demand`; aplicar con `eras-up`).
+- `eras-idle` mira también al juego si está encendido.
+- Desplegar: `scripts/deploy-backend.sh prod game <uri de drive-manager:tag>`. No espera a las partidas: el juego avisa a las salas que se cierran por mantenimiento, da 3 s y se detiene; esas partidas no cuentan. La plataforma se despliega como siempre, sin cortar partidas.
+- Volver a un solo servidor: `scripts/deploy-backend.sh prod game none`.
+- Prueba de cuándo enciende y apaga: `bash aws/test/eras-game.test.sh`.
+- Logs: stream `game` en `/eras/prod`. Memoria medida en local: juego 300–370 MB, plataforma 220–265 MB.
 
 ## Backups de MongoDB
 
@@ -137,15 +150,17 @@ Credenciales: secrets de la organización `eras-tcg` `AWS_ACCESS_KEY_ID` / `AWS_
 `eras-ci` (los crea y rota `scripts/ci-access-key.sh`; rotar cada 90 días). Los repos llaman a los workflows
 reutilizables con `secrets: inherit`:
 
-- Backends (`DriveManager`, `ErasUsersService`): `test` → `build` (imagen `ghcr.io/eras-tcg/<servicio>:<sha>`) →
+- Backends (`eras-server`, `eras-users`): `test` → `build` (imagen `ghcr.io/eras-tcg/<servicio>:<sha>`) →
   [`deploy-aws.yml`](../.github/workflows/deploy-aws.yml) con `service`, `environment` (production) e
   `image_tag`: copia la imagen a ECR y corre `scripts/deploy-backend.sh`. main → production (aprobación); no hay
   staging. Rollback: *Run workflow* con el sha de una imagen anterior.
-  DriveManager (2026-11-17): los PR van directo a `main`; en el PR corren pruebas, motor e imagen en paralelo y, si
+  eras-server (2026-11-17): los PR van directo a `main`; en el PR corren pruebas, motor e imagen en paralelo y, si
   pasan, la imagen queda marcada `tree-<árbol git>`. El push a `main` con ese mismo árbol solo la promueve al sha y la
   despliega (sin repetir pruebas); `main` exige ramas al día. De ~1 hora por despliegue a ~10 minutos.
 - Front (`eras-web`): `ng build --configuration aws` → artifact → [`deploy-site-aws.yml`](../.github/workflows/deploy-site-aws.yml)
   (`scripts/deploy-site.sh`). Rollback: re-ejecutar el job de deploy de un run anterior.
+- Cartas programadas (`DriveManager`, `publish-cards.yml`): van al bucket del sitio, en `card-data/`; `deploy-site.sh` no las
+  toca. El servidor las lee al arrancar por la dirección pública. Usa los permisos que `eras-ci` ya tiene.
 - App Android (`eras-web`, job `android`): viaja con el sitio en `app/` (`ERAS.apk` con
   `application/vnd.android.package-archive`, `web-<versión>.zip` y `app-update.json`, todos `no-cache`; se invalida
   `/app/*`). Un build sin el APK (sin firmar) deja publicada la app anterior. No hace falta `cdk deploy`: las

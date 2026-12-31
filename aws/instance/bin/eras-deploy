@@ -1,34 +1,56 @@
 #!/bin/bash
-# eras-deploy prod <drive-manager|users-service> <image>
+# eras-deploy prod <drive-manager|users-service|game> <image>
 # Runs the image, waits for its healthcheck and goes back to the previous image when it does not pass.
 # CI calls it through SSM Run Command.
+# game: the rooms apart (an image of drive-manager). The first one splits drive-manager in two; the image "none" joins
+# them again.
+# Games being played are not waited for: the copy with the rooms, told to stop, closes them saying it is for maintenance
+# (eras-server's MaintenanceClose) and they count for nobody. Its stop_grace_period (eras-up) leaves time for that.
 set -euo pipefail
 source /opt/eras/current/bin/eras-common
 env=${1:-} svc=${2:-} image=${3:-}
-if ! [[ "$env" =~ ^prod$ && "$svc" =~ ^(drive-manager|users-service)$ && -n "$image" ]]; then
-  echo "usage: eras-deploy prod <drive-manager|users-service> <image>" >&2
+if ! [[ "$env" =~ ^prod$ && "$svc" =~ ^(drive-manager|users-service|game)$ && -n "$image" ]]; then
+  echo "usage: eras-deploy prod <drive-manager|users-service|game> <image>" >&2
   exit 2
 fi
+HEALTH_WAIT=${HEALTH_WAIT:-300}     # seconds for each healthcheck to pass (server-run.sh gives the whole deploy 3600)
 
 exec 9>/run/eras-deploy.lock
-flock 9   # the idle check does not power off while this is held
+
+flock 9   # neither the idle check nor eras-game act while this is held
 
 name="/eras/$env/$svc/image"
 previous=$(param "$name")
 set_image() { aws ssm put-parameter --region "$REGION" --name "$name" --type String --overwrite --value "$1" >/dev/null; }
 
-healthy() {
-  local port=${PROXY_PORT[$env]} secret code
+answers() {   # answers <port> <path>: 200 within HEALTH_WAIT
+  local secret code until=$((SECONDS + HEALTH_WAIT))
   secret=$(origin_secret)
-  # Public health endpoints of each service (they answer once Spring is up).
-  local path=/api/drive/health
-  [ "$svc" = users-service ] && path=/api/auth/health
-  for _ in $(seq 1 60); do
-    code=$(curl -s -o /dev/null -w '%{http_code}' -H "X-Eras-Origin: $secret" "http://127.0.0.1:$port$path" || true)
+  while [ "$SECONDS" -lt "$until" ]; do
+    code=$(curl -s -m 10 -o /dev/null -w '%{http_code}' -H "X-Eras-Origin: $secret" "http://127.0.0.1:$1$2" || true)
     [ "$code" = 200 ] && return 0
     sleep 5
   done
   return 1
+}
+
+healthy() {
+  local port=${PROXY_PORT[$env]}
+  # Public health endpoints of each service (they answer once Spring is up).
+  case "$svc" in
+    users-service) answers "$port" /api/auth/health ;;
+    drive-manager) answers "$port" /api/drive/health ;;
+    game)
+      answers "$port" /api/drive/health || return 1
+      # Its memory limit changes with the game apart: it was made again too
+      if is_image "$(param "/eras/$env/users-service/image")"; then answers "$port" /api/auth/health || return 1; fi
+      if [ "$image" = none ]; then answers "$port" /api/simulator/health; return; fi
+      # An image of drive-manager from before the roles would open rooms of its own while the game is off
+      activity "$port" | jq -e 'has("gameWantedSeconds")' >/dev/null || { echo "drive-manager's image does not know the platform's role: deploy it first" >&2; return 1; }
+      date +%s > "$RUN/game-started"
+      compose_game up -d --no-deps "$env-game" && answers "$GAME_PORT" /api/simulator/health
+      ;;
+  esac
 }
 
 echo "deploying $image to $env/$svc (previous: ${previous:-none})"
@@ -40,5 +62,6 @@ fi
 echo "not healthy; going back to ${previous:-none}" >&2
 docker logs --tail 80 "eras-$env-$svc-1" >&2 || true
 set_image "${previous:-none}"
+[ "$svc" = game ] && docker rm -f "eras-$env-game-1" >/dev/null 2>&1 || true
 /opt/eras/current/bin/eras-up || true
 exit 1

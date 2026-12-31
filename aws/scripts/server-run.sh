@@ -24,12 +24,14 @@ if [ "$state" = stopped ]; then
 fi
 aws_ ec2 wait instance-status-ok --instance-ids "$instance"
 
+# --timeout-seconds: for the command to start. executionTimeout: for it to run; the longest one (eras-deploy of the game
+# failing and going back) takes about 18 minutes at worst.
 # The ssm agent comes up before eras.service has finished its first start.
 # SSM takes a comment of 100 characters at most (a deploy's arguments carry the whole image URI)
 comment="$*"
 command=$(aws_ ssm send-command --instance-ids "$instance" --document-name AWS-RunShellScript \
   --comment "${comment:0:100}" --timeout-seconds 900 \
-  --parameters "commands=[\"systemctl is-active --quiet eras.service || systemctl start eras.service\",\"/usr/local/bin/eras-sync\",\"/opt/eras/current/bin/$*\"]" \
+  --parameters "executionTimeout=[\"3600\"],commands=[\"systemctl is-active --quiet eras.service || systemctl start eras.service\",\"/usr/local/bin/eras-sync\",\"/opt/eras/current/bin/$*\"]" \
   --query Command.CommandId --output text)
 echo "ssm command $command"
 status=InProgress

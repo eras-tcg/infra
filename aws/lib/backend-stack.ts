@@ -20,6 +20,8 @@ export const BUNDLE_PARAM = '/eras/infra/bundle';
 export const BACKUP_BUCKET_PARAM = '/eras/infra/backup-bucket';
 export const BUDGET_EMAIL_PARAM = '/eras/infra/budget-email';
 export const SERVICES = ['drive-manager', 'users-service'] as const;
+// What eras-deploy deploys: the services, and the game apart (the rooms), which runs drive-manager's image.
+export const DEPLOYABLES = [...SERVICES, 'game'] as const;
 export const ENVIRONMENTS = ['prod'] as const;
 
 /**
@@ -106,7 +108,7 @@ export class BackendStack extends cdk.Stack {
       new iam.PolicyStatement({
         actions: ['ssm:PutParameter'],
         resources: ENVIRONMENTS.flatMap((e) =>
-          SERVICES.map((s) => this.formatArn({ service: 'ssm', resource: 'parameter', resourceName: `eras/${e}/${s}/image` })),
+          DEPLOYABLES.map((s) => this.formatArn({ service: 'ssm', resource: 'parameter', resourceName: `eras/${e}/${s}/image` })),
         ),
       }),
     );

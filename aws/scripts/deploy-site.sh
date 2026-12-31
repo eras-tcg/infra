@@ -30,9 +30,10 @@ distribution=$(output DistributionId)
 hashed=(--include '*-????????.js' --include '*-????????.css')
 aws s3 sync "${PROFILE_ARGS[@]}" "$dir" "s3://$bucket" --exclude '*' "${hashed[@]}" \
   --cache-control 'public, max-age=31536000, immutable'
-# The apps under app/ go on their own below (excluded paths are not deleted)
+# The apps under app/ go on their own below, and card-data/ is DriveManager's («Publicar cartas»): excluded paths are
+# not deleted
 aws s3 sync "${PROFILE_ARGS[@]}" "$dir" "s3://$bucket" --delete \
-  --exclude '*-????????.js' --exclude '*-????????.css' --exclude 'app/*' \
+  --exclude '*-????????.js' --exclude '*-????????.css' --exclude 'app/*' --exclude 'card-data/*' \
   --cache-control 'no-cache'
 # The Android app, when this build carries it (signed): its files replace the published ones (old zips deleted)
 if [ -f "$dir/app/app-update.json" ]; then
