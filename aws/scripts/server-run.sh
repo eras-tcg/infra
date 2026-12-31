@@ -25,7 +25,7 @@ fi
 aws_ ec2 wait instance-status-ok --instance-ids "$instance"
 
 # --timeout-seconds: for the command to start. executionTimeout: for it to run; the longest one (eras-deploy of the game
-# waiting for its rooms, failing and going back) takes about 25 minutes at worst.
+# failing and going back) takes about 18 minutes at worst.
 # The ssm agent comes up before eras.service has finished its first start.
 # SSM takes a comment of 100 characters at most (a deploy's arguments carry the whole image URI)
 comment="$*"

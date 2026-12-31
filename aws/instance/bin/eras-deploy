@@ -2,9 +2,10 @@
 # eras-deploy prod <drive-manager|users-service|game> <image>
 # Runs the image, waits for its healthcheck and goes back to the previous image when it does not pass.
 # CI calls it through SSM Run Command.
-# game: the rooms apart (an image of drive-manager). It waits for the games being played to end, ROOMS_WAIT seconds at
-# most, and gives up without touching anything if they do not. The first one splits drive-manager in two; the image
-# "none" joins them again.
+# game: the rooms apart (an image of drive-manager). The first one splits drive-manager in two; the image "none" joins
+# them again.
+# Games being played are not waited for: the copy with the rooms, told to stop, closes them saying it is for maintenance
+# (eras-server's MaintenanceClose) and they count for nobody. Its stop_grace_period (eras-up) leaves time for that.
 set -euo pipefail
 source /opt/eras/current/bin/eras-common
 env=${1:-} svc=${2:-} image=${3:-}
@@ -12,35 +13,11 @@ if ! [[ "$env" =~ ^prod$ && "$svc" =~ ^(drive-manager|users-service|game)$ && -n
   echo "usage: eras-deploy prod <drive-manager|users-service|game> <image>" >&2
   exit 2
 fi
-ROOMS_WAIT=${ROOMS_WAIT:-480}       # seconds for the games being played to end
 HEALTH_WAIT=${HEALTH_WAIT:-300}     # seconds for each healthcheck to pass (server-run.sh gives the whole deploy 3600)
 
 exec 9>/run/eras-deploy.lock
 
-# Rooms with players where the rooms are now: the game's container (none while it is off) or the whole server
-rooms_now() {
-  local port=${PROXY_PORT[$env]} body
-  if is_image "$(param "/eras/$env/game/image")"; then
-    game_running "$env" || { echo 0; return; }
-    port=$GAME_PORT
-  fi
-  body=$(activity "$port") || { echo 0; return; }   # it does not answer: nobody can be playing
-  jq -r '.activeRooms // 0' <<<"$body"
-}
-if [ "$svc" = game ]; then
-  deadline=$((SECONDS + ROOMS_WAIT))
-  while true; do
-    flock 9
-    rooms=$(rooms_now)
-    [ "$rooms" = 0 ] && break   # with the lock held
-    flock -u 9
-    [ "$SECONDS" -lt "$deadline" ] || { echo "$rooms rooms still being played: nothing was changed, deploy again later" >&2; exit 3; }
-    echo "$rooms rooms being played, waiting"
-    sleep 20
-  done
-else
-  flock 9   # the idle check does not power off while this is held
-fi
+flock 9   # neither the idle check nor eras-game act while this is held
 
 name="/eras/$env/$svc/image"
 previous=$(param "$name")

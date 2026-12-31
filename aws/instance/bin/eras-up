@@ -3,7 +3,7 @@
 # A service starts only when /eras/<env>/<service>/image holds an image (pushed by CI); its settings come
 # from the parameters under /eras/<env>/<service>/env/ (one per variable, SecureString).
 # The game apart: with an image in /eras/<env>/game/image, drive-manager runs as the platform and the game is another
-# container of the same program and settings, which eras-game starts when a player needs it. Without it (or "none"),
+# container of the same program and settings, which eras-game starts when someone is on the site. Without it (or "none"),
 # drive-manager is the whole server, as always.
 set -euo pipefail
 source /opt/eras/current/bin/eras-common
@@ -49,6 +49,7 @@ for env in prod; do
   $env-$svc:
     image: $image
     restart: unless-stopped
+    stop_grace_period: ${STOP_GRACE}s
     networks: [eras]
     env_file: [env/$env-$svc.env]
     environment:
@@ -61,14 +62,14 @@ YAML
   done
   rm -f "$RUN/nginx/$env-game.inc" "$RUN/game-mode"
   if is_image "$game"; then
-    # Only with its profile: "up" never starts it nor stops it. No restart: its rooms are gone anyway, and the next
-    # player starts it again (eras-game)
+    # Only with its profile: "up" never starts it nor stops it. No restart: its rooms are gone anyway, and
+    # eras-game starts it again while someone is on the site
     cat >> "$compose" <<YAML
   $env-game:
     image: $game
     profiles: [game]
     restart: "no"
-    stop_grace_period: 30s
+    stop_grace_period: ${STOP_GRACE}s
     networks: [eras]
     ports: ["127.0.0.1:$GAME_PORT:8081"]
     env_file: [env/$env-drive-manager.env]
@@ -94,6 +95,8 @@ cd "$RUN"
 if [ -f game-mode ]; then
   compose_game pull -q prod-game   # ready to start at once
 else
+  # Stopped first: its rooms close with their notice
+  docker stop -t "$STOP_GRACE" eras-prod-game-1 >/dev/null 2>&1 || true
   docker rm -f eras-prod-game-1 >/dev/null 2>&1 || true
 fi
 docker compose up -d --remove-orphans

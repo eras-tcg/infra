@@ -1,5 +1,5 @@
 [Unit]
-Description=ERAS: start the game when a player needs it and stop it when nobody plays
+Description=ERAS: start the game when someone is on the site and stop it when nobody is
 
 [Service]
 ExecStart=/opt/eras/current/bin/eras-game

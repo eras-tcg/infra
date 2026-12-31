@@ -1,7 +1,9 @@
 #!/bin/bash
-# eras-game: starts the game's container when a player needs it and stops it when nobody plays (eras-game.service,
-# enabled by eras-up while the game is apart). The platform only says that a player wants it (gameWantedSeconds in its
-# /api/system/activity): it has no hold on docker.
+# eras-game: starts the game's container as soon as someone is on the site, so it is ready by the time they want to play,
+# and stops it when nobody plays nor uses the site (eras-game.service, enabled by eras-up while the game is apart). The
+# platform says how long ago someone used it (siteUsedSeconds in its /api/system/activity, where the checks that repeat
+# by themselves do not count) or asked for a room (gameWantedSeconds): it has no hold on docker. Nothing is started before
+# the platform answers: the site comes first when the server wakes up.
 #   eras-game         keeps looking (the service)
 #   eras-game tick    looks once
 set -uo pipefail
@@ -10,17 +12,24 @@ env=prod
 LOCK=${LOCK:-/run/eras-deploy.lock}
 EVERY=${EVERY:-2}                       # seconds between looks while it is off: part of the player's wait
 WANTED_LIMIT=${WANTED_LIMIT:-60}        # a player who asked longer ago is not waiting any more
-GAME_IDLE_LIMIT=${GAME_IDLE_LIMIT:-900} # seconds without rooms nor requests before it is stopped
+GAME_IDLE_LIMIT=${GAME_IDLE_LIMIT:-900} # seconds without rooms nor anybody on the site before it is stopped
 RETRY=${RETRY:-60}                      # a game that does not start is not started again before
 STAMP=$RUN/game-started
 
 started_ago() { echo $(($(date +%s) - $(cat "$STAMP" 2>/dev/null || echo 0))); }
 
+# wanted <mode>: the platform answers and someone is on the site or waits for a room (always: it just answers)
 wanted() {
-  local body ago
+  local body
   body=$(activity "${PROXY_PORT[$env]}") || return 1
-  ago=$(jq -r '.gameWantedSeconds // empty' <<<"$body")
-  [ -n "$ago" ] && [ "$ago" -le "$WANTED_LIMIT" ]
+  [ "$1" = always ] || jq -e --argjson used "$GAME_IDLE_LIMIT" --argjson asked "$WANTED_LIMIT" \
+    '(.siteUsedSeconds != null and .siteUsedSeconds < $used) or (.gameWantedSeconds != null and .gameWantedSeconds <= $asked)' <<<"$body" >/dev/null
+}
+# Nobody uses the site either (a platform that does not answer, or was just started: not known yet)
+site_idle() {
+  local body
+  body=$(activity "${PROXY_PORT[$env]}") || return 1
+  jq -e --argjson limit "$GAME_IDLE_LIMIT" '.idleSeconds >= $limit' <<<"$body" >/dev/null
 }
 
 tick() {
@@ -28,7 +37,7 @@ tick() {
   mode=$(cat "$RUN/game-mode" 2>/dev/null) || return 0
   if ! game_running "$env"; then
     [ "$(started_ago)" -ge "$RETRY" ] || return 0
-    [ "$mode" = always ] || wanted || return 0
+    wanted "$mode" || return 0
     date +%s > "$STAMP"
     echo "starting the game"
     compose_game up -d --no-deps "$env-game" 2>&1 | tail -3
@@ -39,8 +48,8 @@ tick() {
   body=$(activity "$GAME_PORT") || return 0
   idle=$(jq -r '.idleSeconds // 0 | floor' <<<"$body")
   rooms=$(jq -r 'if has("activeRooms") then .activeRooms else 1 end' <<<"$body")
-  [ "$idle" -ge "$GAME_IDLE_LIMIT" ] && [ "$rooms" = 0 ] || return 0
-  echo "nobody plays (idle ${idle}s): stopping the game"
+  [ "$idle" -ge "$GAME_IDLE_LIMIT" ] && [ "$rooms" = 0 ] && site_idle || return 0
+  echo "nobody plays nor uses the site (idle ${idle}s): stopping the game"
   compose_game stop "$env-game" 2>&1 | tail -3
   rm -f "$STAMP"
 }

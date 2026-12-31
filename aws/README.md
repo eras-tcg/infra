@@ -94,10 +94,11 @@ Variables que cambian respecto del VPS:
 Con una imagen en `/eras/prod/game/image`, `eras-up` deja `drive-manager` como **plataforma** (`ERAS_ROLE=plataforma`) y agrega el contenedor `prod-game` (`ERAS_ROLE=juego`, la misma imagen y variables de drive-manager), apagado. Sin ese parámetro, o con `none`, hay un solo servidor.
 
 - `nginx/game.inc`: las rutas del juego. Si no responde, la petición va a la plataforma, que contesta 409 `GAME_OFF` y anota que un jugador lo necesita (`gameWantedSeconds` en su `/api/system/activity`).
-- `eras-game` (servicio de systemd, lo activa `eras-up`): lo enciende al ver esa nota y lo detiene tras 15 min sin salas ni uso. `/eras/prod/game/mode` = `always` lo deja encendido mientras la máquina lo esté (por defecto, `on-demand`; aplicar con `eras-up`).
+- `eras-game` (servicio de systemd, lo activa `eras-up`): lo enciende apenas alguien usa la web (`siteUsedSeconds`; los sondeos no cuentan) o pide una sala, y lo detiene tras 15 min sin salas ni nadie en la web. Al despertar la máquina espera a que la plataforma responda. `/eras/prod/game/mode` = `always` lo deja encendido mientras la máquina lo esté (por defecto, `on-demand`; aplicar con `eras-up`).
 - `eras-idle` mira también al juego si está encendido.
-- Desplegar: `scripts/deploy-backend.sh prod game <uri de drive-manager:tag>`. Espera hasta 8 min a que no haya salas; si no se vacían, sale con 3 sin cambiar nada. La plataforma se despliega como siempre, sin cortar partidas.
+- Desplegar: `scripts/deploy-backend.sh prod game <uri de drive-manager:tag>`. No espera a las partidas: el juego avisa a las salas que se cierran por mantenimiento, da 3 s y se detiene; esas partidas no cuentan. La plataforma se despliega como siempre, sin cortar partidas.
 - Volver a un solo servidor: `scripts/deploy-backend.sh prod game none`.
+- Prueba de cuándo enciende y apaga: `bash aws/test/eras-game.test.sh`.
 - Logs: stream `game` en `/eras/prod`. Memoria medida en local: juego 300–370 MB, plataforma 220–265 MB.
 
 ## Backups de MongoDB

@@ -12,6 +12,8 @@ declare -A WHOLE_MEMORY=([drive-manager]=1000m [users-service]=1000m)
 declare -A SPLIT_MEMORY=([drive-manager]=650m [users-service]=450m [game]=750m)
 WHOLE_HEAP=75
 SPLIT_HEAP=60
+# Seconds a server has to stop: its rooms are told (3 s) and what is being saved ends
+STOP_GRACE=30
 # The game apart: its container answers the host here (the activity and the health check), nobody else
 GAME_PORT=8083
 
