@@ -15,7 +15,7 @@ Infraestructura de ERAS en AWS (us-east-2; CloudFront es global). El detalle est
   - Sube el `manifest.json` y el `ERAS.apk` con su content type.
   - Invalida `index.html`, los archivos del service worker y `/app/*`.
   - Si un build no trae `app/`, conserva lo que ya estaba publicado.
-- **`.github/workflows/deploy-aws.yml`**: despliegue reutilizable de los backends (DriveManager y ErasUsersService). Copia la imagen de GHCR a ECR y ejecuta `eras-deploy` por SSM, con healthcheck y rollback.
+- **`.github/workflows/deploy-aws.yml`**: despliegue reutilizable de los backends (eras-server y eras-users). Copia la imagen de GHCR a ECR y ejecuta `eras-deploy` por SSM, con healthcheck y rollback.
 
 ## Cómo se trabaja
 
@@ -36,5 +36,5 @@ Infraestructura de ERAS en AWS (us-east-2; CloudFront es global). El detalle est
 ## Repos relacionados
 
 - **eras-web**: el sitio, la PWA y la app Android.
-- **DriveManager**: el servidor y el motor.
-- **ErasUsersService**: login.
+- **eras-server**: el servidor y el motor.
+- **eras-users**: login.

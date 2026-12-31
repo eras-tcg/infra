@@ -1,4 +1,4 @@
-# Reusable deploy of a backend service to AWS (see aws/README.md), called by DriveManager and ErasUsersService
+# Reusable deploy of a backend service to AWS (see aws/README.md), called by eras-server and eras-users
 # with `secrets: inherit`. Runs on a GitHub runner: copies the image from GHCR to ECR, then runs eras-deploy on
 # the server through SSM (starts the server if it sleeps; healthcheck and automatic rollback on the server).
 # The GitHub Environment (production) carries the approval rule. No staging since 2026-11-26.
