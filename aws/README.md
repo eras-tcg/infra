@@ -75,7 +75,7 @@ en el servidor.
 Variables que cambian respecto del VPS:
 - `SERVER_PORT` la fija compose (8081 / 8082): no hace falta en SSM.
 - `CORS_ALLOWED_ORIGINS`: el dominio público (y la URL `*.cloudfront.net` mientras se prueba).
-- Google Drive ya no se usa (2026-11-19): las cartas e imágenes se cargan desde la web (editor de cartas, R2). DriveManager
+- Google Drive ya no se usa (2026-11-19): las cartas e imágenes se cargan desde la web (editor de cartas, R2). eras-server
   no lee ninguna variable `DRIVE_*` ni `NGROK_*`.
 - `VERIFICATION_BASE_URL`: el dominio público.
 
@@ -149,11 +149,11 @@ Credenciales: secrets de la organización `eras-tcg` `AWS_ACCESS_KEY_ID` / `AWS_
 `eras-ci` (los crea y rota `scripts/ci-access-key.sh`; rotar cada 90 días). Los repos llaman a los workflows
 reutilizables con `secrets: inherit`:
 
-- Backends (`DriveManager`, `ErasUsersService`): `test` → `build` (imagen `ghcr.io/eras-tcg/<servicio>:<sha>`) →
+- Backends (`eras-server`, `eras-users`): `test` → `build` (imagen `ghcr.io/eras-tcg/<servicio>:<sha>`) →
   [`deploy-aws.yml`](../.github/workflows/deploy-aws.yml) con `service`, `environment` (production) e
   `image_tag`: copia la imagen a ECR y corre `scripts/deploy-backend.sh`. main → production (aprobación); no hay
   staging. Rollback: *Run workflow* con el sha de una imagen anterior.
-  DriveManager (2026-11-17): los PR van directo a `main`; en el PR corren pruebas, motor e imagen en paralelo y, si
+  eras-server (2026-11-17): los PR van directo a `main`; en el PR corren pruebas, motor e imagen en paralelo y, si
   pasan, la imagen queda marcada `tree-<árbol git>`. El push a `main` con ese mismo árbol solo la promueve al sha y la
   despliega (sin repetir pruebas); `main` exige ramas al día. De ~1 hora por despliegue a ~10 minutos.
 - Front (`eras-web`): `ng build --configuration aws` → artifact → [`deploy-site-aws.yml`](../.github/workflows/deploy-site-aws.yml)
