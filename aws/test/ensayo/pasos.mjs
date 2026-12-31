@@ -1,5 +1,6 @@
 // What is rehearsed: with one server and then with the game apart. Each scenario has its own players, so they run at once.
 import { randomUUID } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -26,7 +27,7 @@ async function waitUntil(f, ms) {
 if (!(await waitUntil(up, 120e3))) throw new Error('el servidor no arrancó');
 const deckList = (await new Player(0).api('GET', '/api/drive/decklists?publicDecks=true')).j;
 const deck = (name) => deckList.find((d) => d.deckName === name).id;
-const [ST1, ST2] = [deck('ST1'), deck('ST2')];
+const [ST1, ST2, ST3] = [deck('ST1'), deck('ST2'), deck('ST3')];
 const gained = (a, b, k) => a.map((x, i) => b[i][k] - x[k]).join();
 async function queued(p, q) {
   for (const x of [p, q]) await x.game('POST', '/api/simulator/queue', { username: x.name });
@@ -108,6 +109,67 @@ const scenarios = {
   },
 };
 
+/** The site's cards (front.conf), published as the workflow does: all of them, or without one of ST3. */
+const vendor = (name) => readFileSync(join(process.env.WEB, 'vendor/eras-engine', name), 'utf8');
+const { versionOf } = await import(pathToFileURL(join(process.env.SERVER, 'card-data/card-data.mjs')).href);
+const allCards = JSON.parse(vendor('card-bundle.json'));
+const nameIn = (f) => JSON.parse(f.text).name.toLowerCase();
+// Its metadata, by the deck's own list (the web's offline decks are others)
+const ofST3 = await db(`const d=db.deck_lists.findOne({_id:{$in:['${ST3}',ObjectId('${ST3}')]}});return db.drive_cards.find({_id:{$in:d.cards}}).toArray().flatMap(c=>db.cards.find({edition:c.edition,cardName:c.name,starter:{$ne:true},'effects.0':{$exists:true}}).toArray()).map(m=>({id:String(m._id),cardName:m.cardName}))`);
+const removed = ofST3.find((c) => allCards.files.some((f) => nameIn(f) === c.cardName.toLowerCase()));
+if (!removed) throw new Error('ST3 no tiene una carta programada que quitar');
+let current = null;
+function publish(whole) {
+  const files = allCards.files.filter((f) => whole || nameIn(f) !== removed.cardName.toLowerCase());
+  const bundle = JSON.stringify({ ...allCards, files });
+  current = versionOf(bundle, JSON.parse(vendor('engine-info.json')).engine, 'ensayo', current);
+  const put = (name, input) => execFileSync('docker', ['exec', '-i', 'eras-ensayo-front', 'sh', '-c', `cat > /usr/share/nginx/html/card-data/${name}`], { input });
+  put(current.file, bundle);
+  put(`${current.number}.version.json`, JSON.stringify(current));
+  put('current.json', JSON.stringify(current));
+}
+const refused = (p) => p.errors.some((e) => /programad/i.test(e));
+
+/** One server: a card of ST3 is taken away with a game of that deck in play. */
+async function published(p) {
+  const a = await tally([p]);
+  await p.enter(await roomOf(p, '?bot=true'), ST3, { hold: true });
+  await p.until(inPlay, 20e3, 'jugar');
+  publish(false);
+  const missing = async () => removed.id in (await p.api('GET', '/api/simulator/unprogrammed')).j;
+  if (await missing()) throw new Error(removed.cardName + ' ya estaba sin programar');
+  const t = await waitUntil(missing, 90e3);
+  ok(t && inPlay(p.state), 'cartas publicadas: el servidor las toma sin reiniciarse y la partida sigue', t ?? '');
+  p.goOn();
+  await p.until(over, 60e3, 'el final');
+  await p.leave();
+  await sleep(1500);
+  ok(gained(a, await tally([p]), 'partidas') === '1', 'cartas publicadas: la partida abierta termina con las suyas y se registra');
+  p.errors = [];
+  p.state = null;
+  await p.enter(await roomOf(p, '?bot=true'), ST3, { hold: true });
+  ok(await waitUntil(() => refused(p), 8e3), 'cartas publicadas: una sala nueva ya usa las nuevas', p.errors.join());
+  await p.leave();
+}
+
+/** The game apart: back to the earlier cards, with the pre-room open. */
+async function backAgain(p) {
+  p.errors = [];
+  p.state = null;
+  await p.enter(await roomOf(p, '?bot=true'), ST3, { hold: true });
+  ok(await waitUntil(() => refused(p), 8e3), 'vuelta atrás: al encender, el juego tomó las publicadas', p.errors.join());
+  publish(true);
+  const t = await waitUntil(async () => {
+    p.send('SET_DECK', { deckId: ST3 });
+    await sleep(2000);
+    return p.state?.status !== 'WAITING';
+  }, 90e3);
+  ok(t, 'vuelta atrás: entra sin reiniciar y la sala abierta la usa', t ?? p.errors.at(-1));
+  const report = await db(`return db.engine_reports.findOne({_id:'unprogrammed'}).cards.map(c=>c.id)`);
+  ok(!report.includes(removed.id), 'vuelta atrás: «Sin programar» al día');
+  await p.leave();
+}
+
 /** A game of a few moves against the bot, recorded with the engine the web carries (a second; a saved one would expire with each engine). */
 async function recorded(p) {
   const dir = join(process.env.WEB, 'vendor/eras-engine');
@@ -154,13 +216,14 @@ async function recorded(p) {
 const step = (what) => console.log(`— ${what} (${((Date.now() - started) / 1000).toFixed(0)} s)`);
 const attempt = (name, f) => f().catch((e) => ok(false, name + ':', e.message));
 
-async function games() {
+async function games(cards) {
   const P = [0, 1, 2, 3, 4, 5].map((i) => new Player(i));
   await Promise.all([
     attempt('bot', () => scenarios.bot(P[0])),
     attempt('dos jugadores', () => scenarios.reconexion(P[1], P[2])),
     attempt('ranked', () => scenarios.ranked(P[3], P[4])),
     attempt('sin conexión', () => scenarios.sinConexion(P[5])),
+    attempt('cartas publicadas', () => cards(new Player(10))),
   ]);
 }
 
@@ -194,13 +257,13 @@ async function cut(deploy) {
 }
 
 step('un solo servidor');
-await games();
+await games(published);
 step('un solo servidor: corte por mantenimiento');
 await attempt('corte', () => cut('eras-deploy prod drive-manager eras-ensayo:2'));
 step('el juego aparte');
 ok((await machine('eras-deploy prod game eras-ensayo:2')).endsWith('healthy'), 'separado');
 await waitUntil(up, 60e3);
-await games();
+await games(backAgain);
 step('el juego aparte: corte por mantenimiento');
 await attempt('corte', () => cut('eras-deploy prod game eras-ensayo:3'));
 step('nadie en la web (límite de 20 s en vez de 15 min)');
