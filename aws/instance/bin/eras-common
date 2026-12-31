@@ -5,7 +5,20 @@ HERE=/opt/eras/current
 REGISTRY="$ACCOUNT.dkr.ecr.$REGION.amazonaws.com"
 declare -A PROXY_PORT=([prod]=80)
 declare -A SERVICE_PORT=([drive-manager]=8081 [users-service]=8082)
-declare -A SERVICE_MEMORY=([prod]=1000m)
+# Memory limits, and the share of them for Java's heap (the rest of a server takes some 200 MB). Two servers: 1000 MB
+# each. With the game apart, three share the same 2 GB of RAM: measured with four games at once, the game took 370 MB,
+# the platform 265 MB and users-service 100 MB (2026-12-31). A swap of 2 GB is behind them.
+declare -A WHOLE_MEMORY=([drive-manager]=1000m [users-service]=1000m)
+declare -A SPLIT_MEMORY=([drive-manager]=650m [users-service]=450m [game]=750m)
+WHOLE_HEAP=75
+SPLIT_HEAP=60
+# The game apart: its container answers the host here (the activity and the health check), nobody else
+GAME_PORT=8083
 
 param() { aws ssm get-parameter --region "$REGION" --name "$1" --query Parameter.Value --output text 2>/dev/null || true; }
+is_image() { [ -n "$1" ] && [ "$1" != none ]; }
+game_running() { [ "$(docker inspect -f '{{.State.Running}}' "eras-$1-game-1" 2>/dev/null)" = true ]; }
+compose_game() { docker compose -f "$RUN/compose.yml" --profile game "$@"; }
+# What a copy of the server says of its use: activity <port> (80, through the proxy: the platform or the whole server)
+activity() { curl -fsS -m 5 -H "X-Eras-Origin: $(cat "$RUN/origin-secret" 2>/dev/null || origin_secret)" "http://127.0.0.1:$1/api/system/activity" 2>/dev/null; }
 origin_secret() { param /eras/infra/origin-secret; }

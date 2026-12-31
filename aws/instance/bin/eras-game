@@ -1,0 +1,56 @@
+#!/bin/bash
+# eras-game: starts the game's container when a player needs it and stops it when nobody plays (eras-game.service,
+# enabled by eras-up while the game is apart). The platform only says that a player wants it (gameWantedSeconds in its
+# /api/system/activity): it has no hold on docker.
+#   eras-game         keeps looking (the service)
+#   eras-game tick    looks once
+set -uo pipefail
+source "${ERAS_COMMON:-/opt/eras/current/bin/eras-common}"
+env=prod
+LOCK=${LOCK:-/run/eras-deploy.lock}
+EVERY=${EVERY:-2}                       # seconds between looks while it is off: part of the player's wait
+WANTED_LIMIT=${WANTED_LIMIT:-60}        # a player who asked longer ago is not waiting any more
+GAME_IDLE_LIMIT=${GAME_IDLE_LIMIT:-900} # seconds without rooms nor requests before it is stopped
+RETRY=${RETRY:-60}                      # a game that does not start is not started again before
+STAMP=$RUN/game-started
+
+started_ago() { echo $(($(date +%s) - $(cat "$STAMP" 2>/dev/null || echo 0))); }
+
+wanted() {
+  local body ago
+  body=$(activity "${PROXY_PORT[$env]}") || return 1
+  ago=$(jq -r '.gameWantedSeconds // empty' <<<"$body")
+  [ -n "$ago" ] && [ "$ago" -le "$WANTED_LIMIT" ]
+}
+
+tick() {
+  local mode body idle rooms
+  mode=$(cat "$RUN/game-mode" 2>/dev/null) || return 0
+  if ! game_running "$env"; then
+    [ "$(started_ago)" -ge "$RETRY" ] || return 0
+    [ "$mode" = always ] || wanted || return 0
+    date +%s > "$STAMP"
+    echo "starting the game"
+    compose_game up -d --no-deps "$env-game" 2>&1 | tail -3
+    return 0
+  fi
+  [ "$mode" = always ] && return 0
+  [ "$(started_ago)" -ge "$GAME_IDLE_LIMIT" ] || return 0
+  body=$(activity "$GAME_PORT") || return 0
+  idle=$(jq -r '.idleSeconds // 0 | floor' <<<"$body")
+  rooms=$(jq -r 'if has("activeRooms") then .activeRooms else 1 end' <<<"$body")
+  [ "$idle" -ge "$GAME_IDLE_LIMIT" ] && [ "$rooms" = 0 ] || return 0
+  echo "nobody plays (idle ${idle}s): stopping the game"
+  compose_game stop "$env-game" 2>&1 | tail -3
+  rm -f "$STAMP"
+}
+
+# A deploy holds the lock: it handles the game itself
+locked_tick() { ( flock -n 9 || exit 0; tick ) 9>"$LOCK"; }
+
+if [ "${1:-}" = tick ]; then locked_tick; exit; fi
+while true; do
+  locked_tick
+  # On, only its idleness matters: no hurry
+  if game_running "$env"; then sleep 15; else sleep "$EVERY"; fi
+done

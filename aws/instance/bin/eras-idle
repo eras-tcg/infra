@@ -1,7 +1,7 @@
 #!/bin/bash
 # Powers the server off (the instance stops; the wake function starts it again) when no environment had API
 # or simulator activity for IDLE_LIMIT seconds and no simulator room has players.
-# Reads drive-manager's /api/system/activity.
+# Reads drive-manager's /api/system/activity and, with the game apart and on, the game's.
 set -euo pipefail
 source /opt/eras/current/bin/eras-common
 IDLE_LIMIT=${IDLE_LIMIT:-1800}
@@ -21,6 +21,15 @@ for env in prod; do
   if [ "$idle" -lt "$IDLE_LIMIT" ] || [ "$rooms" != 0 ]; then
     echo "$env busy: idle ${idle}s, rooms $rooms"
     exit 0
+  fi
+  if game_running "$env"; then
+    body=$(activity "$GAME_PORT") || { echo "$env game is on but does not answer; staying on"; exit 0; }
+    idle=$(jq -r '.idleSeconds // 0 | floor' <<<"$body")
+    rooms=$(jq -r '.activeRooms // 0' <<<"$body")
+    if [ "$idle" -lt "$IDLE_LIMIT" ] || [ "$rooms" != 0 ]; then
+      echo "$env game busy: idle ${idle}s, rooms $rooms"
+      exit 0
+    fi
   fi
 done
 # Images without the activity endpoint: no way to know whether someone is playing, so stay on.

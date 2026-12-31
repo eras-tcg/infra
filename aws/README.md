@@ -65,6 +65,7 @@ npx cdk deploy <Stack> --profile eras   # certificateArn está en cdk.json
 | `/eras/infra/origin-secret` | String | `bootstrap-params.sh` |
 | `/eras/infra/bundle` | String | CDK (`ErasBackend`): zip de `instance/` |
 | `/eras/<env>/<servicio>/image` | String | `eras-deploy` en el servidor |
+| `/eras/<env>/game/image`, `/eras/<env>/game/mode` | String | `eras-deploy`; el modo, a mano (ver «El juego aparte») |
 | `/eras/<env>/<servicio>/env/<VARIABLE>` | SecureString | `env-to-ssm.sh` |
 
 `eras-up` arma el `.env` de cada contenedor con esos parámetros. Cambiar una variable: `env-to-ssm.sh` (o
@@ -87,6 +88,17 @@ Variables que cambian respecto del VPS:
   (si ningún entorno responde ese endpoint, **no apaga**: las imágenes sin él quedan siempre encendidas). No apaga durante un `eras-deploy`.
 - Logs: CloudWatch `/eras/prod`, un stream por servicio (`proxy` en `/eras/prod`).
 - Memoria (t3a.small, 2 GB de RAM): tope por servicio 1000 MB, más 2 GB de swap; en reposo se usan ~1,1 GB.
+
+### El juego aparte
+
+Con una imagen en `/eras/prod/game/image`, `eras-up` deja `drive-manager` como **plataforma** (`ERAS_ROLE=plataforma`) y agrega el contenedor `prod-game` (`ERAS_ROLE=juego`, la misma imagen y variables de drive-manager), apagado. Sin ese parámetro, o con `none`, hay un solo servidor.
+
+- `nginx/game.inc`: las rutas del juego. Si no responde, la petición va a la plataforma, que contesta 409 `GAME_OFF` y anota que un jugador lo necesita (`gameWantedSeconds` en su `/api/system/activity`).
+- `eras-game` (servicio de systemd, lo activa `eras-up`): lo enciende al ver esa nota y lo detiene tras 15 min sin salas ni uso. `/eras/prod/game/mode` = `always` lo deja encendido mientras la máquina lo esté (por defecto, `on-demand`; aplicar con `eras-up`).
+- `eras-idle` mira también al juego si está encendido.
+- Desplegar: `scripts/deploy-backend.sh prod game <uri de drive-manager:tag>`. Espera hasta 8 min a que no haya salas; si no se vacían, sale con 3 sin cambiar nada. La plataforma se despliega como siempre, sin cortar partidas.
+- Volver a un solo servidor: `scripts/deploy-backend.sh prod game none`.
+- Logs: stream `game` en `/eras/prod`. Memoria medida en local: juego 300–370 MB, plataforma 220–265 MB.
 
 ## Backups de MongoDB
 

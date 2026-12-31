@@ -8,7 +8,7 @@ on:
   workflow_call:
     inputs:
       service:
-        description: drive-manager | users-service
+        description: drive-manager | users-service | game (the rooms apart, with drive-manager's image)
         required: true
         type: string
       environment:
@@ -27,6 +27,8 @@ permissions:
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    # Over the server's own limit (server-run.sh: 60 min), so GitHub never leaves a deploy half way
+    timeout-minutes: 80
     environment:
       name: ${{ inputs.environment }}
       url: https://www.erastcg.com
@@ -61,8 +63,10 @@ jobs:
       - name: Copy the image to ECR
         id: image
         run: |
-          src=ghcr.io/eras-tcg/${{ inputs.service }}:${{ inputs.image_tag }}
-          dst=$ECR/eras/${{ inputs.service }}:${{ inputs.image_tag }}
+          repo=${{ inputs.service }}
+          [ "$repo" = game ] && repo=drive-manager
+          src=ghcr.io/eras-tcg/$repo:${{ inputs.image_tag }}
+          dst=$ECR/eras/$repo:${{ inputs.image_tag }}
           # ECR tags are immutable: a rollback finds the image already there.
           if docker manifest inspect "$dst" >/dev/null 2>&1; then
             echo "$dst already in ECR"

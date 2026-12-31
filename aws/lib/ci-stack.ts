@@ -1,7 +1,7 @@
 import * as cdk from 'aws-cdk-lib';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import { Construct } from 'constructs';
-import { BackendStack, ENVIRONMENTS, SERVICES } from './backend-stack.js';
+import { BackendStack, DEPLOYABLES, ENVIRONMENTS } from './backend-stack.js';
 import { SiteStack } from './site-stack.js';
 
 export interface CiStackProps extends cdk.StackProps {
@@ -59,7 +59,7 @@ export class CiStack extends cdk.Stack {
         new iam.PolicyStatement({
           actions: ['ssm:GetParameter'],
           resources: ENVIRONMENTS.flatMap((e) =>
-            SERVICES.map((s) => this.formatArn({ service: 'ssm', resource: 'parameter', resourceName: `eras/${e}/${s}/image` })),
+            DEPLOYABLES.map((s) => this.formatArn({ service: 'ssm', resource: 'parameter', resourceName: `eras/${e}/${s}/image` })),
           ),
         }),
       ],
