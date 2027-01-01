@@ -1,6 +1,6 @@
 #!/bin/bash
 # Short rehearsal of an upload, on this machine: the real scripts of aws/instance in a machine like the server (2 GB, 2 CPUs),
-# with games of one or two turns, first with one server and then with the game apart. Under 5 minutes.
+# with games of one or two turns, first with one server and then with the game apart. About 4 minutes.
 #   bash aws/test/ensayo/ensayo.sh
 # Needs the local stack (its Mongo: it works on a copy that it deletes) and the jar of the server's worktree next to this
 # one, already built (mvn verify). Nothing leaves this machine: AWS is faked (fakes/).
@@ -44,6 +44,8 @@ docker run -d --name eras-ensayo-maquina --privileged --memory 1900m --memory-sw
 docker exec eras-ensayo-maquina apk add -q bash curl jq flock coreutils util-linux
 until docker exec eras-ensayo-maquina docker info >/dev/null 2>&1; do sleep 1; done
 wait $image; wait $copy
+docker run -d --name eras-ensayo-front --memory 40m --network $NET -p 127.0.0.1::80 -v "$here/front.conf:/etc/nginx/conf.d/default.conf:ro" nginx:1.27-alpine >/dev/null
+docker exec eras-ensayo-front mkdir -p /usr/share/nginx/html/card-data
 docker exec -i $MONGO mongosh --quiet $BASE < "$here/jugadores.js" >/dev/null
 docker save eras-ensayo:1 nginx:1.27-alpine | docker exec -i eras-ensayo-maquina docker load -q >/dev/null
 docker exec -i eras-ensayo-maquina sh -c 'cat > /tmp/drive.env' < "$eras/local-dev/drive.env"
@@ -55,13 +57,12 @@ docker exec eras-ensayo-maquina bash -c '
   cd /ssm/eras/prod/drive-manager/env
   grep -E "^[A-Z0-9_]+=" /tmp/drive.env | while IFS="=" read -r k v; do printf %s "$v" > $k; done
   printf "mongodb://'"$(ip $MONGO):27017/$BASE"'" > MONGODB_URI
-  printf http://localhost > CORS_ALLOWED_ORIGINS; cp /tmp/jwt JWT_SECRET; printf ensayo > R2_ACCOUNT_ID; printf http://127.0.0.1:9/card-data > CARD_DATA_URL
+  printf http://localhost > CORS_ALLOWED_ORIGINS; cp /tmp/jwt JWT_SECRET; printf ensayo > R2_ACCOUNT_ID; printf http://'"$(ip eras-ensayo-front)"'/card-data > CARD_DATA_URL
   printf eras-ensayo:1 > ../image; echo 20 > /etc/game-idle; rm /tmp/drive.env /tmp/jwt
   for c in aws systemctl logger; do ln -sf /fake/$c /usr/bin/$c; done; ln -sf /fake/docker /opt/fake/docker'
-docker run -d --name eras-ensayo-front --memory 40m --network $NET -p 127.0.0.1::80 -v "$here/front.conf:/etc/nginx/conf.d/default.conf:ro" nginx:1.27-alpine >/dev/null
 docker exec eras-ensayo-maquina bash -c 'export PATH=/opt/fake:/opt/eras/current/bin:$PATH; eras-up' >"$tmp/up.log" 2>&1 || { tail -20 "$tmp/up.log"; fail "eras-up falló"; }
 say "máquina lista"
 code=0
-URL=http://$(docker port eras-ensayo-front 80 | head -1) BASE=$BASE MONGO=$MONGO JWT=$tmp/jwt WEB=$WEB node "$here/pasos.mjs" || code=$?
+URL=http://$(docker port eras-ensayo-front 80 | head -1) BASE=$BASE MONGO=$MONGO JWT=$tmp/jwt WEB=$WEB SERVER=$SERVER node "$here/pasos.mjs" || code=$?
 say "total, sin contar la limpieza"
 exit $code
